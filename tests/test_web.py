@@ -90,14 +90,14 @@ def test_search_web_cleans_results_and_wraps_errors(monkeypatch):
 
         def text(self, query, max_results=5, backend="auto", region="wt-wt"):
             return [
-                {"title": "A", "href": "https://a.example", "body": "  lots   of   space "},
+                {"title": "A", "href": "https://a.example", "body": "  hello   world   space "},
                 {"title": "dup", "href": "https://a.example", "body": "x"},
                 {"title": "bad", "href": "javascript:alert(1)", "body": "x"},
             ]
 
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
     assert websearch.search_web("  hello   world ") == [
-        {"title": "A", "url": "https://a.example", "snippet": "lots of space"}
+        {"title": "A", "url": "https://a.example", "snippet": "hello world space"}
     ]
     assert websearch.search_web("   ") == []
 
@@ -109,3 +109,36 @@ def test_search_web_cleans_results_and_wraps_errors(monkeypatch):
     with pytest.raises(AIServiceError) as info:
         websearch.search_web("hello")
     assert "could not be reached" in info.value.user_message
+
+
+def test_off_topic_results_are_dropped_and_next_engine_tried(monkeypatch):
+    import sys
+    import types
+
+    from utils import websearch
+
+    calls = []
+
+    class FakeDDGS:
+        def __init__(self, timeout=None):
+            pass
+
+        def text(self, query, max_results=5, backend="auto", region="wt-wt"):
+            calls.append(backend)
+            if backend == "duckduckgo":  # an engine returning unrelated pages
+                return [{"title": "Israel news", "href": "https://news.example/il", "body": "headlines"}]
+            return [{"title": "India - overview", "href": "https://example.org/india", "body": "India is a country"}]
+
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    results = websearch.search_web("tell me about india")
+    assert [r["url"] for r in results] == ["https://example.org/india"]
+    assert calls[:2] == ["duckduckgo", "bing"]
+
+
+def test_short_complete_question_is_not_mixed_with_previous_one():
+    from utils import rag
+
+    history = [{"role": "user", "content": "what is the weather in bangalore"}]
+    assert rag._search_query("tell me about india", history) == "tell me about india"
+    assert "bangalore" in rag._search_query("and tomorrow?", history)
+    assert "bangalore" in rag._search_query("what about his food?", history)

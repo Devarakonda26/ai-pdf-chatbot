@@ -18,7 +18,7 @@ from .logger import get_logger
 log = get_logger("websearch")
 
 MAX_RESULTS = 5
-_BACKENDS = ("auto", "duckduckgo", "bing", "brave", "yahoo")
+_BACKENDS = ("duckduckgo", "bing", "brave", "yahoo", "auto")  # "auto" mixes many engines and can return off-topic pages, so it is the last resort
 _SNIPPET_CHARS = 400
 
 
@@ -40,6 +40,24 @@ def _clean_results(raw) -> list[dict]:
         snippet = " ".join(str(item.get("body") or item.get("snippet") or "").split())[:_SNIPPET_CHARS]
         results.append({"title": item.get("title") or url, "url": url, "snippet": snippet})
     return results
+
+
+def _relevant(results: list[dict], query: str) -> list[dict]:
+    """Drop pages that do not mention what was asked (some engines return unrelated pages to servers in data centres)."""
+    from .keyword import query_terms
+
+    terms = query_terms(query)
+    if not terms:
+        return results
+    needed = (len(terms) + 1) // 2
+    scored = []
+    for item in results:
+        text = f"{item['title']} {item['snippet']} {item['url']}".lower()
+        hits = sum(1 for term in terms if term in text)
+        if hits >= needed:
+            scored.append((hits, item))
+    scored.sort(key=lambda pair: -pair[0])  # stable: equal matches keep the engine's order
+    return [item for _, item in scored]
 
 
 def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
@@ -65,7 +83,7 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
             last_error = error
             log.warning("Web search backend %s failed: %s", backend, error)
             continue
-        results = _clean_results(raw)
+        results = _relevant(_clean_results(raw), query)
         log.info("Web search backend %s: %d raw, %d usable result(s)", backend, len(raw or []), len(results))
         if results:
             break

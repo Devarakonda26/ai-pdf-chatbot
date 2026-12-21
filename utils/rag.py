@@ -33,10 +33,15 @@ WEB_UNAVAILABLE_NOTE = (
 )
 
 
+_FOLLOW_UP_WORDS = frozenset("it its he she they them their his her him this that these those there then also more".split())
+
+
 def _search_query(question: str, history) -> str:
-    """Very short follow-ups ("and his education?") lack context to search with,
-    so borrow the previous user question. No extra API call is needed."""
-    if history and len(question.split()) < 5:
+    """Short follow-ups ("and his education?") lack context to search with, so borrow the
+    previous user question. A short but complete question ("tell me about india") is left alone."""
+    words = [w.strip("?.,!").lower() for w in question.split()]
+    follows_on = bool(words) and (words[0] in ("and", "also", "what", "how", "why") and len(words) < 4 or any(w in _FOLLOW_UP_WORDS for w in words))
+    if history and len(words) < 5 and follows_on:
         previous = [m["content"] for m in history if m["role"] == "user"]
         if previous:
             return f"{previous[-1]} {question}"
