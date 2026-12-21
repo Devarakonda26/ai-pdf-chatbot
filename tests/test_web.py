@@ -1,0 +1,111 @@
+from tests.conftest import make_pdf
+from utils import documents, rag
+
+
+def _doc(name="policy.pdf"):
+    return documents.ingest_pdf(make_pdf(["Hotel limit is 5000 rupees per night."]), name).document
+
+
+def test_documents_only_by_default_never_uses_web(fake_ai):
+    doc = _doc()
+    result = rag.answer_question("What is the hotel limit?", [doc["id"]])
+    assert getattr(fake_ai.models, "web_calls", 0) == 0
+    assert all(s.get("type") != "web" for s in result["sources"])
+
+
+def test_web_mode_adds_clean_web_sources(fake_ai):
+    doc = _doc()
+    result = rag.answer_question("hotel limit and today's weather", [doc["id"]], use_web=True)
+    assert fake_ai.models.web_calls == 1
+    web = [s for s in result["sources"] if s.get("type") == "web"]
+    assert web == [{"type": "web", "title": "example.com", "url": "https://example.com/news"}]  # deduped, unsafe link dropped
+    assert any(s.get("filename") == "policy.pdf" for s in result["sources"])  # document sources kept
+
+
+def test_web_mode_works_without_documents(fake_ai):
+    result = rag.answer_question("weather today", [], use_web=True)
+    assert result["answer"].startswith("From the web")
+    assert fake_ai.models.embed_calls == 0  # nothing to embed or search
+
+
+def test_web_failure_falls_back_to_documents(fake_ai):
+    from utils.errors import AIServiceError
+
+    doc = _doc()
+    fake_ai.models.fail_web = AIServiceError("Gemini is rate-limiting requests.", detail="429")
+    result = rag.answer_question("What is the hotel limit?", [doc["id"]], use_web=True)
+    assert result["answer"].startswith("_Web search is unavailable")
+    assert "Hotel limit" in result["answer"] or "5000" in result["answer"]
+    assert all(s.get("type") != "web" for s in result["sources"])
+
+
+def test_web_failure_without_documents_still_reports_error(fake_ai):
+    import pytest
+
+    from utils.errors import AIServiceError
+
+    fake_ai.models.fail_web = AIServiceError("Gemini is rate-limiting requests.", detail="429")
+    with pytest.raises(AIServiceError):
+        rag.answer_question("weather today", [], use_web=True)
+
+
+def test_free_search_used_when_gemini_search_is_blocked(fake_ai, monkeypatch):
+    from utils.errors import AIServiceError
+
+    doc = _doc()
+    fake_ai.models.fail_web = AIServiceError("Gemini is rate-limiting requests.", detail="429")
+    asked = []
+
+    def fake_search(query, max_results=5):
+        asked.append(query)
+        return [
+            {"title": "Weather today", "url": "https://example.org/weather", "snippet": "Sunny, 30C."},
+            {"title": "Other", "url": "https://example.org/other", "snippet": "More."},
+        ]
+
+    monkeypatch.setattr(rag, "search_web", fake_search)
+    result = rag.answer_question("hotel limit and weather today", [doc["id"]], use_web=True)
+
+    assert asked == ["hotel limit and weather today"]
+    assert result["answer"].startswith("From the web")
+    assert fake_ai.models.results_calls == 1
+    assert "Sunny, 30C." in fake_ai.models.prompts[-1]            # snippets reach the model
+    web = [s for s in result["sources"] if s.get("type") == "web"]
+    assert [w["url"] for w in web] == ["https://example.org/weather", "https://example.org/other"]
+    assert any(s.get("filename") == "policy.pdf" for s in result["sources"])
+
+
+def test_search_web_cleans_results_and_wraps_errors(monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from utils import websearch
+    from utils.errors import AIServiceError
+
+    class FakeDDGS:
+        def __init__(self, timeout=None):
+            pass
+
+        def text(self, query, max_results=5, backend="auto"):
+            return [
+                {"title": "A", "href": "https://a.example", "body": "  lots   of   space "},
+                {"title": "dup", "href": "https://a.example", "body": "x"},
+                {"title": "bad", "href": "javascript:alert(1)", "body": "x"},
+            ]
+
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    assert websearch.search_web("  hello   world ") == [
+        {"title": "A", "url": "https://a.example", "snippet": "lots of space"}
+    ]
+    assert websearch.search_web("   ") == []
+
+    class BrokenDDGS(FakeDDGS):
+        def text(self, query, max_results=5, backend="auto"):
+            raise RuntimeError("blocked")
+
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=BrokenDDGS))
+    with pytest.raises(AIServiceError) as info:
+        websearch.search_web("hello")
+    assert "could not be reached" in info.value.user_message

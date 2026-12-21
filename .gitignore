@@ -1,0 +1,19 @@
+# Secrets - never commit these
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# App data (your PDFs, vector index, chats and logs stay on your computer)
+data/
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
