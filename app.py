@@ -32,15 +32,15 @@ VIEWS = {
 
 
 @st.cache_resource
-def _startup() -> bool:
-    """Runs once per server start: logging + database set-up."""
+def _startup(schema_version: int) -> bool:
+    """Runs once per server start (and again when the database layout changes)."""
     setup_logging()
     db.init_db()
     return True
 
 
 def main() -> None:
-    _startup()
+    _startup(db.SCHEMA_VERSION)
     db.set_owner(None)
     auth.purge_expired_guests()
     load_css()

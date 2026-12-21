@@ -275,3 +275,16 @@ def test_guest_button_signs_in_and_can_be_turned_off(login_on, monkeypatch):
     assert not [b for b in at.button if b.key == "guest_button"]
     with pytest.raises(AppError):
         auth.create_guest()
+
+
+def test_app_setup_is_keyed_on_the_schema_version():
+    source = (Path(APP)).read_text()
+    assert "_startup(db.SCHEMA_VERSION)" in source and db.SCHEMA_VERSION >= 2
+
+
+def test_old_database_without_user_table_is_repaired_by_init_db(tmp_path, monkeypatch):
+    old = tmp_path / "older.db"
+    sqlite3.connect(old).executescript("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+    monkeypatch.setattr(config, "DB_PATH", old)
+    db.init_db()
+    assert auth.create_guest()["username"].startswith("guest-")

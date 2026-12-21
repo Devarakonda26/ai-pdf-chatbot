@@ -38,6 +38,10 @@ IN_PROGRESS_STATUSES = (
     STATUS_INDEXING,
 )
 
+# Bump when tables change: the app re-runs set-up on a live server (Streamlit Cloud reloads code
+# without restarting the process, so a once-per-start set-up would miss new tables).
+SCHEMA_VERSION = 2
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id            TEXT PRIMARY KEY,
