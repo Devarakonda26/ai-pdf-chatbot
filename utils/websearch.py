@@ -22,6 +22,26 @@ _BACKENDS = ("auto", "duckduckgo", "bing", "brave", "yahoo")
 _SNIPPET_CHARS = 400
 
 
+def _clean_results(raw) -> list[dict]:
+    """Keep results with a web address; tolerate engines that name or format fields differently."""
+    results, seen = [], set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            item = getattr(item, "__dict__", {}) or {}
+        url = str(item.get("href") or item.get("url") or item.get("link") or "").strip()
+        if url.startswith("//"):
+            url = "https:" + url
+        elif url and not url.startswith(("http://", "https://")) and "." in url.split("/")[0] and " " not in url:
+            url = "https://" + url
+        if not url.startswith(("http://", "https://")) or url in seen:
+            log.info("Dropped a search result (keys: %s, address starts: %.40r)", sorted(item)[:6], url)
+            continue
+        seen.add(url)
+        snippet = " ".join(str(item.get("body") or item.get("snippet") or "").split())[:_SNIPPET_CHARS]
+        results.append({"title": item.get("title") or url, "url": url, "snippet": snippet})
+    return results
+
+
 def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
     """Return up to `max_results` results as `{"title", "url", "snippet"}` (may be empty)."""
     query = " ".join(query.split())[:300]
@@ -35,8 +55,8 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
             detail=repr(error),
         ) from error
 
-    raw, last_error = [], None
-    for backend in _BACKENDS:  # one engine being blocked or empty should not end the search
+    results, last_error = [], None
+    for backend in _BACKENDS:  # one engine being blocked, empty or returning junk should not end the search
         try:
             raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(
                 query, max_results=max_results, backend=backend, region=config.WEB_SEARCH_REGION
@@ -45,24 +65,15 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
             last_error = error
             log.warning("Web search backend %s failed: %s", backend, error)
             continue
-        if raw:
-            log.info("Web search backend %s found %d result(s)", backend, len(raw))
+        results = _clean_results(raw)
+        log.info("Web search backend %s: %d raw, %d usable result(s)", backend, len(raw or []), len(results))
+        if results:
             break
-        log.info("Web search backend %s found nothing", backend)
-    if not raw and last_error is not None:
+    if not results and last_error is not None:
         raise AIServiceError(
             "Web search could not be reached right now. Check your internet connection or try again in a moment.",
             detail=f"{type(last_error).__name__}: {last_error}",
         ) from last_error
-
-    results, seen = [], set()
-    for item in raw or []:
-        url = item.get("href") or item.get("url") or ""
-        if not url.startswith(("http://", "https://")) or url in seen:
-            continue
-        seen.add(url)
-        snippet = " ".join((item.get("body") or "").split())[:_SNIPPET_CHARS]
-        results.append({"title": item.get("title") or url, "url": url, "snippet": snippet})
     log.info("Free web search returned %d result(s)", len(results))
     return results
 
