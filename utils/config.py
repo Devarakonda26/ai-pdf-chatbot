@@ -89,3 +89,5 @@ BACKGROUND_WORKERS = max(1, int(os.getenv("BACKGROUND_WORKERS", "2")))
 OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() not in ("0", "false", "no")
 OCR_MAX_PAGES = int(os.getenv("OCR_MAX_PAGES", "30"))   # scanned pages read per document
 OCR_DPI = int(os.getenv("OCR_DPI", "150"))
+
+WEB_SEARCH_REGION = os.getenv("WEB_SEARCH_REGION", "in-en")  # e.g. us-en, uk-en, wt-wt (no region); hosted servers are often in the US

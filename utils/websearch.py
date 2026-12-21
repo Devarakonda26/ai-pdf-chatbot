@@ -38,7 +38,9 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
     raw, last_error = [], None
     for backend in _BACKENDS:  # one engine being blocked or empty should not end the search
         try:
-            raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(query, max_results=max_results, backend=backend)
+            raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(
+                query, max_results=max_results, backend=backend, region=config.WEB_SEARCH_REGION
+            )
         except Exception as error:  # noqa: BLE001 - network blocks, rate limits, parser changes
             last_error = error
             log.warning("Web search backend %s failed: %s", backend, error)

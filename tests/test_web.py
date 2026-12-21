@@ -88,7 +88,7 @@ def test_search_web_cleans_results_and_wraps_errors(monkeypatch):
         def __init__(self, timeout=None):
             pass
 
-        def text(self, query, max_results=5, backend="auto"):
+        def text(self, query, max_results=5, backend="auto", region="wt-wt"):
             return [
                 {"title": "A", "href": "https://a.example", "body": "  lots   of   space "},
                 {"title": "dup", "href": "https://a.example", "body": "x"},
@@ -102,7 +102,7 @@ def test_search_web_cleans_results_and_wraps_errors(monkeypatch):
     assert websearch.search_web("   ") == []
 
     class BrokenDDGS(FakeDDGS):
-        def text(self, query, max_results=5, backend="auto"):
+        def text(self, query, max_results=5, backend="auto", region="wt-wt"):
             raise RuntimeError("blocked")
 
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=BrokenDDGS))
