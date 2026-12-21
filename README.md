@@ -11,10 +11,9 @@ Built with Streamlit, Google Gemini, ChromaDB, PyMuPDF and SQLite.
 | Home | My documents |
 |---|---|
 | ![Home](docs/screenshots/dashboard.png) | ![Documents](docs/screenshots/documents.png) |
-| **Upload** | **Settings** |
+| **Upload (background processing)** | **Settings** |
 | ![Upload](docs/screenshots/upload.png) | ![Settings](docs/screenshots/settings.png) |
 
-![Chat](docs/screenshots/chat.png)
 > Screenshots use a sample PDF and an offline test model. Add your own chat screenshot as `docs/screenshots/chat.png` to show real answers.
 
 ## Highlights
@@ -82,7 +81,7 @@ Open http://localhost:8501. The volume keeps documents and chats between restart
 
 **Before you share a public link**
 
-- Every visitor creates an account and gets a **private workspace**: documents, chats and settings are visible only to their owner. Visitors still share **your** API key, so free-tier limits are shared.
+- Visitors can **continue as a guest** (a temporary private workspace, deleted after 24 hours) or create an account to keep their files. Either way each gets a **private workspace**: documents, chats and settings are visible only to their owner. Visitors still share **your** API key, so free-tier limits are shared.
 - Use a dedicated key and set a quota or budget cap in Google AI Studio. Upload only non-sensitive PDFs. Delete test data from *My documents* when you are done.
 - Cloud free tiers reset storage on restart, so uploaded documents may disappear. That is normal for a demo.
 - Accounts are basic (username and password, hashed). Before real customers, add email verification, password reset and a per-user usage limit. You are logged out when you refresh the page.
@@ -114,6 +113,8 @@ The same PDF is never indexed twice (matched by SHA-256 hash). Each document's c
 | `APP_NAME` | DocuMind | Name shown in the sidebar |
 | `DEFAULT_TOP_K` | 5 | Passages sent to Gemini per question |
 | `TAVILY_API_KEY` | – | Optional. Tavily search key (free plan); used first for Web mode, with DuckDuckGo as backup. Recommended when hosted online |
+| `ALLOW_GUESTS` | true | Show the "Continue as guest" button |
+| `GUEST_HOURS` | 24 | Hours before a guest workspace and its files are deleted |
 | `REQUIRE_LOGIN` | true | Accounts with private workspaces. Set `false` for a single-user install on your own computer |
 | `WEB_SEARCH_REGION` | in-en | Country preference for the free search (e.g. `us-en`, `wt-wt`) |
 | `WEB_SEARCH_TIMEOUT` | 10 | Seconds to wait for the free web search |

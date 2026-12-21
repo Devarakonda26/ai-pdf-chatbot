@@ -212,6 +212,23 @@ def count_users() -> int:
         return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
+def list_users_older_than(prefix: str, hours: float) -> list[dict]:
+    """Users whose name starts with `prefix` and whose account is older than `hours`."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM users WHERE username LIKE ?", (prefix + "%",)
+        ).fetchall()
+    return [dict(r) for r in rows if age_minutes(r["created_at"]) > hours * 60]
+
+
+def delete_user_rows(user_id: str) -> None:
+    """Remove the account, its chats and its settings (documents are removed by the caller first)."""
+    with _connect() as conn:
+        conn.execute("DELETE FROM conversations WHERE owner_id = ?", (user_id,))
+        conn.execute("DELETE FROM settings WHERE key LIKE ?", (f"user:{user_id}:%",))
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+
 def adopt_unowned_data(owner_id: str) -> None:
     """Documents and chats made before accounts existed go to the first person who signs up."""
     with _connect() as conn:

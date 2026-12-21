@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 
-from . import database as db
+from . import config, database as db
 from .errors import AppError
 from .logger import get_logger
 
@@ -49,6 +49,56 @@ def _check_password_rules(password: str) -> None:
         raise AuthError(f"Use a password with at most {MAX_PASSWORD_LENGTH} characters.")
 
 
+GUEST_PREFIX = "guest-"
+_last_purge = 0.0
+
+
+def is_guest(username: str) -> bool:
+    return (username or "").startswith(GUEST_PREFIX)
+
+
+def create_guest() -> dict:
+    """A temporary account with a random name and a password nobody knows: a private
+    workspace for someone who only wants to try the app. It is deleted after GUEST_HOURS."""
+    if not config.guests_enabled():
+        raise AuthError("Guest access is turned off. Please create an account.")
+    purge_expired_guests()
+    salt = secrets.token_bytes(16)
+    for _ in range(5):
+        name = GUEST_PREFIX + secrets.token_hex(4)
+        try:
+            return db.create_user(name, hash_password(secrets.token_urlsafe(32), salt), salt.hex())
+        except sqlite3.IntegrityError:
+            continue
+    raise AuthError("Could not start a guest session. Please try again.")
+
+
+def purge_expired_guests(*, force: bool = False) -> int:
+    """Delete old guest workspaces: their PDFs, search data, chats and settings."""
+    global _last_purge
+    now = time.monotonic()
+    with _lock:
+        if not force and _last_purge and now - _last_purge < 600:  # at most every 10 minutes
+            return 0
+        _last_purge = now
+    from . import documents  # imported here: documents does not need auth
+
+    removed = 0
+    previous = db.current_owner()
+    try:
+        for guest in db.list_users_older_than(GUEST_PREFIX, config.GUEST_HOURS):
+            db.set_owner(guest["id"])
+            for doc in db.list_documents():
+                documents.delete_document(doc["id"])
+            db.delete_user_rows(guest["id"])
+            removed += 1
+    finally:
+        db.set_owner(previous)
+    if removed:
+        log.info("Removed %d expired guest workspace(s)", removed)
+    return removed
+
+
 def register(username: str, password: str) -> dict:
     """Create an account and return the user. The first account also takes over any
     documents saved before accounts existed."""
@@ -57,6 +107,8 @@ def register(username: str, password: str) -> dict:
         raise AuthError(
             "Pick a username of 3 to 32 characters: lowercase letters, numbers, dot, dash or underscore."
         )
+    if is_guest(name):
+        raise AuthError(f"Usernames starting with “{GUEST_PREFIX}” are reserved for guests.")
     _check_password_rules(password)
     if db.get_user_by_name(name):
         raise AuthError("That username is taken. Try another one.")
@@ -88,6 +140,8 @@ def _record_failure(name: str) -> None:
 
 def login(username: str, password: str) -> dict:
     name = normalize_username(username)
+    if is_guest(name):  # guest passwords are random: nobody can log in as a guest
+        raise AuthError("Wrong username or password.")
     if _locked(name):
         raise AuthError("Too many wrong attempts. Wait a few minutes and try again.")
     user = db.get_user_by_name(name)

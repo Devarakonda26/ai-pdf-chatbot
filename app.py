@@ -19,7 +19,7 @@ from components.auth import render_auth  # noqa: E402
 from components.sidebar import render_sidebar  # noqa: E402
 from components.state import init_state, show_flashes  # noqa: E402
 from components.ui import load_css  # noqa: E402
-from utils import database as db, documents as doc_service  # noqa: E402
+from utils import auth, database as db, documents as doc_service  # noqa: E402
 from views import chat, dashboard, documents, settings, upload  # noqa: E402
 
 VIEWS = {
@@ -42,6 +42,7 @@ def _startup() -> bool:
 def main() -> None:
     _startup()
     db.set_owner(None)
+    auth.purge_expired_guests()
     load_css()
     if config.login_required():
         user = st.session_state.get("user")

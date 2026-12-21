@@ -112,3 +112,11 @@ def login_required() -> bool:
     Set REQUIRE_LOGIN=false for a private, single-user install on your own computer.
     """
     return os.getenv("REQUIRE_LOGIN", "true").strip().lower() not in ("0", "false", "no")
+
+
+def guests_enabled() -> bool:
+    """Let visitors try the app without an account (a temporary private workspace)."""
+    return os.getenv("ALLOW_GUESTS", "true").strip().lower() not in ("0", "false", "no")
+
+
+GUEST_HOURS = max(1, _int_env("GUEST_HOURS", 24))  # guest workspaces are deleted after this long

@@ -24,6 +24,23 @@ def render_auth() -> None:
                 </p>""",
             unsafe_allow_html=True,
         )
+        if config.guests_enabled():
+            if st.button(
+                "Continue as guest",
+                key="guest_button",
+                icon=":material/person:",
+                use_container_width=True,
+                help=f"A temporary private workspace, deleted after {config.GUEST_HOURS} hours.",
+            ):
+                try:
+                    _sign_in(auth.create_guest())
+                    st.rerun()
+                except AppError as error:
+                    st.error(error.user_message, icon=":material/error:")
+            st.markdown(
+                '<p style="text-align:center;opacity:.6;margin:.4rem 0 0">or use an account to keep your files</p>',
+                unsafe_allow_html=True,
+            )
         login_tab, signup_tab = st.tabs(["Log in", "Create account"])
 
         with login_tab:

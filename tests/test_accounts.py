@@ -217,3 +217,61 @@ def test_wrong_password_shows_an_error(login_on):
     at.text_input(key="login_password").set_value("nope-nope")
     next(b for b in at.button if b.label == "Log in").click().run()
     assert any("Wrong username or password" in e.value for e in at.error)
+
+
+# --- Guests --------------------------------------------------------------------------------------
+def test_guest_gets_a_private_workspace(pdf_factory):
+    one, two = auth.create_guest(), auth.create_guest()
+    assert one["username"].startswith("guest-") and one["id"] != two["id"]
+    as_user(one)
+    documents.ingest_pdf(pdf_factory(TEXT), "mine.pdf")
+    as_user(two)
+    assert db.list_documents() == []
+    db.set_owner(None)
+
+
+def test_nobody_can_log_in_as_or_register_a_guest_name():
+    guest = auth.create_guest()
+    with pytest.raises(AppError):
+        auth.login(guest["username"], "anything")
+    with pytest.raises(AppError):
+        auth.register("guest-abcd", "long-enough-pw")
+
+
+def test_expired_guests_are_removed_with_their_files_but_accounts_are_kept(pdf_factory, monkeypatch):
+    member = auth.register("member", "member-pass-1")
+    guest = auth.create_guest()
+    as_user(guest)
+    doc = documents.ingest_pdf(pdf_factory(TEXT), "temp.pdf").document
+    db.create_conversation("temp chat", [])
+    stored = documents._pdf_path(doc)
+    assert stored.exists()
+    as_user(member)
+    kept = documents.ingest_pdf(pdf_factory(TEXT), "keep.pdf").document
+    db.set_owner(None)
+
+    assert auth.purge_expired_guests(force=True) == 0            # too new: still there
+    monkeypatch.setattr(config, "GUEST_HOURS", 1)
+    monkeypatch.setattr(db, "age_minutes", lambda ts: 61)         # pretend an hour has passed
+    assert auth.purge_expired_guests(force=True) == 1
+    assert db.get_user(guest["id"]) is None and not stored.exists()
+    assert db.get_user(member["id"]) is not None
+    as_user(member)
+    assert db.get_document(kept["id"]) is not None
+    db.set_owner(None)
+    assert db.list_conversations() == []
+
+
+def test_guest_button_signs_in_and_can_be_turned_off(login_on, monkeypatch):
+    at = fresh()
+    next(b for b in at.button if b.key == "guest_button").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state.user["username"].startswith("guest-")
+    assert any(b.label == "End guest session" for b in at.button)
+    db.set_owner(None)
+
+    monkeypatch.setenv("ALLOW_GUESTS", "false")
+    at = fresh()
+    assert not [b for b in at.button if b.key == "guest_button"]
+    with pytest.raises(AppError):
+        auth.create_guest()

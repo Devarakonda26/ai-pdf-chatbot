@@ -4,7 +4,7 @@ import streamlit as st
 
 from components.state import go, new_chat, open_conversation
 from components.ui import esc, icon_svg, script_frame, truncate
-from utils import config, database as db
+from utils import auth, config, database as db
 
 NAV_ITEMS = [
     ("dashboard", "Home", ":material/home:"),
@@ -95,8 +95,10 @@ def render_sidebar() -> None:
 
         user = st.session_state.get("user")
         name = db.get_setting("display_name").strip()
-        shown = name or (user["username"] if user else "Your workspace")
-        sub = f"@{user['username']}" if user else "Local workspace"
+        guest = bool(user) and auth.is_guest(user["username"])
+        shown = name or ("Guest" if guest else user["username"] if user else "Your workspace")
+        sub = (f"Temporary · deleted after {config.GUEST_HOURS} h" if guest
+               else f"@{user['username']}" if user else "Local workspace")
         initial = (name[:1] or "U").upper()
         st.markdown(
             f"""<div class="profile">
@@ -109,4 +111,4 @@ def render_sidebar() -> None:
             unsafe_allow_html=True,
         )
         if user:
-            st.button("Log out", key="logout", icon=":material/logout:", on_click=log_out, use_container_width=True)
+            st.button("End guest session" if guest else "Log out", key="logout", icon=":material/logout:", on_click=log_out, use_container_width=True)
