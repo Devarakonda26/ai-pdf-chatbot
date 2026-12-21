@@ -132,7 +132,7 @@ def test_off_topic_results_are_dropped_and_next_engine_tried(monkeypatch):
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
     results = websearch.search_web("tell me about india")
     assert [r["url"] for r in results] == ["https://example.org/india"]
-    assert calls[:2] == ["duckduckgo", "bing"]
+    assert calls[0] == "duckduckgo" and "bing" in calls
 
 
 def test_short_complete_question_is_not_mixed_with_previous_one():
@@ -142,3 +142,21 @@ def test_short_complete_question_is_not_mixed_with_previous_one():
     assert rag._search_query("tell me about india", history) == "tell me about india"
     assert "bangalore" in rag._search_query("and tomorrow?", history)
     assert "bangalore" in rag._search_query("what about his food?", history)
+
+
+def test_duckduckgo_html_page_is_parsed(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import websearch
+
+    page = (
+        '<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Findia&amp;rut=x">India <b>facts</b></a>'
+        '<a class="result__snippet" href="x">India is a <b>country</b> in Asia</a>'
+    )
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        websearch.httpx, "post", lambda *a, **k: SimpleNamespace(text=page, raise_for_status=lambda: None)
+    )
+    assert websearch._duckduckgo_html("india", 5) == [
+        {"title": "India facts", "href": "https://example.org/india", "body": "India is a country in Asia"}
+    ]

@@ -92,3 +92,14 @@ def make_scanned_pdf(pages: int = 1, text_pages: tuple[int, ...] = ()) -> bytes:
     data = document.tobytes()
     document.close()
     return data
+
+
+@pytest.fixture(autouse=True)
+def no_real_duckduckgo_page(monkeypatch):
+    """Tests never touch the network: the direct DuckDuckGo page request is stubbed out."""
+    from utils import websearch
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("network disabled in tests")
+
+    monkeypatch.setattr(websearch, "_duckduckgo_html", refuse)

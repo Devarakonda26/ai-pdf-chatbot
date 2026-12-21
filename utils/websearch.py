@@ -18,7 +18,7 @@ from .logger import get_logger
 log = get_logger("websearch")
 
 MAX_RESULTS = 5
-_BACKENDS = ("duckduckgo", "bing", "brave", "yahoo", "auto")  # "auto" mixes many engines and can return off-topic pages, so it is the last resort
+_BACKENDS = ("duckduckgo", "duckduckgo-html", "duckduckgo-worldwide", "bing", "brave", "yahoo", "auto")  # "auto" mixes many engines and can return off-topic pages, so it is the last resort
 _SNIPPET_CHARS = 400
 
 
@@ -39,6 +39,40 @@ def _clean_results(raw) -> list[dict]:
         seen.add(url)
         snippet = " ".join(str(item.get("body") or item.get("snippet") or "").split())[:_SNIPPET_CHARS]
         results.append({"title": item.get("title") or url, "url": url, "snippet": snippet})
+    return results
+
+
+def _kl(region: str) -> str:
+    """ddgs writes regions as 'in-en'; DuckDuckGo's own form wants 'in-en' too, but 'wt-wt' means none."""
+    return region or "wt-wt"
+
+
+def _duckduckgo_html(query: str, max_results: int) -> list[dict]:
+    """Ask DuckDuckGo's plain-HTML page directly (no library); a second way to reach the same engine."""
+    import re
+    from html import unescape
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    response = httpx.post(
+        "https://html.duckduckgo.com/html/",
+        data={"q": query, "kl": _kl(config.WEB_SEARCH_REGION)},
+        headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"},
+        timeout=config.WEB_SEARCH_TIMEOUT,
+        follow_redirects=True,
+    )
+    response.raise_for_status()
+    tag = re.compile(r"<[^>]+>")
+    links = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', response.text, flags=re.S)
+    snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', response.text, flags=re.S)
+    results = []
+    for index, (href, title) in enumerate(links[:max_results]):
+        href = unescape(href)
+        if href.startswith("//"):
+            href = "https:" + href
+        target = parse_qs(urlparse(href).query).get("uddg")
+        url = unquote(target[0]) if target else href
+        body = unescape(tag.sub("", snippets[index])) if index < len(snippets) else ""
+        results.append({"title": unescape(tag.sub("", title)).strip(), "href": url, "body": body.strip()})
     return results
 
 
@@ -76,9 +110,15 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
     results, last_error = [], None
     for backend in _BACKENDS:  # one engine being blocked, empty or returning junk should not end the search
         try:
-            raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(
-                query, max_results=max_results, backend=backend, region=config.WEB_SEARCH_REGION
-            )
+            if backend == "duckduckgo-html":
+                raw = _duckduckgo_html(query, max_results)
+            else:  # "duckduckgo-worldwide" = the same engine without a country preference
+                raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(
+                    query,
+                    max_results=max_results,
+                    backend=backend.replace("-worldwide", ""),
+                    region="wt-wt" if backend.endswith("-worldwide") else config.WEB_SEARCH_REGION,
+                )
         except Exception as error:  # noqa: BLE001 - network blocks, rate limits, parser changes
             last_error = error
             log.warning("Web search backend %s failed: %s", backend, error)
