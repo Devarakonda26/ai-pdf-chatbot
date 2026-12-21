@@ -42,7 +42,7 @@ def recover_stale_documents() -> None:
     with _active_lock:
         active = list(_active_ids)
     db.mark_interrupted_documents_failed(exclude_ids=active)
-    for doc in db.list_documents():  # something "running" for far too long is hung: let the person retry it
+    for doc in db.list_documents(all_owners=True):  # something "running" for far too long is hung: let the person retry it
         if doc["status"] in db.IN_PROGRESS_STATUSES and db.age_minutes(doc["updated_at"]) > STUCK_AFTER_MINUTES:
             log.warning("Document %s has been %s for over %d minutes; marking it failed", doc["id"], doc["status"], STUCK_AFTER_MINUTES)
             db.update_document(

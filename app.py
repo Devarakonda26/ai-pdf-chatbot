@@ -15,6 +15,7 @@ st.set_page_config(
     initial_sidebar_state="auto",  # open on desktop, collapsed on phones,
 )
 
+from components.auth import render_auth  # noqa: E402
 from components.sidebar import render_sidebar  # noqa: E402
 from components.state import init_state, show_flashes  # noqa: E402
 from components.ui import load_css  # noqa: E402
@@ -40,9 +41,17 @@ def _startup() -> bool:
 
 def main() -> None:
     _startup()
+    db.set_owner(None)
+    load_css()
+    if config.login_required():
+        user = st.session_state.get("user")
+        if not user or not db.get_user(user["id"]):
+            st.session_state.pop("user", None)
+            render_auth()
+            return
+        db.set_owner(user["id"])  # from here on, every query only sees this person's data
     db.apply_saved_settings()
     doc_service.recover_stale_documents()  # e.g. a page refresh during processing
-    load_css()
     init_state()
     render_sidebar()
 

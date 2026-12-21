@@ -104,3 +104,11 @@ def get_tavily_key() -> str | None:
         except Exception:  # noqa: BLE001 - no secrets file / not running inside Streamlit
             key = ""
     return key or None
+
+
+def login_required() -> bool:
+    """Accounts are on by default so each person only sees their own documents.
+
+    Set REQUIRE_LOGIN=false for a private, single-user install on your own computer.
+    """
+    return os.getenv("REQUIRE_LOGIN", "true").strip().lower() not in ("0", "false", "no")

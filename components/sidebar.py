@@ -15,6 +15,12 @@ NAV_ITEMS = [
 RECENT_LIMIT = 8
 
 
+def log_out() -> None:
+    """Forget this browser session completely, so the next person starts clean."""
+    for key in list(st.session_state.keys()):
+        del st.session_state[key]
+
+
 _CLOSE_SIDEBAR_JS = """
 <script>
   // On phones the sidebar is an overlay: close it after the user picks something.
@@ -87,16 +93,20 @@ def render_sidebar() -> None:
             use_container_width=True,
         )
 
+        user = st.session_state.get("user")
         name = db.get_setting("display_name").strip()
-        shown = name or "Your workspace"
+        shown = name or (user["username"] if user else "Your workspace")
+        sub = f"@{user['username']}" if user else "Local workspace"
         initial = (name[:1] or "U").upper()
         st.markdown(
             f"""<div class="profile">
                   <div class="avatar">{esc(initial)}</div>
                   <div class="profile-text">
                     <div class="profile-name">{esc(truncate(shown, 22))}</div>
-                    <div class="profile-sub">Local workspace</div>
+                    <div class="profile-sub">{esc(sub)}</div>
                   </div>
                 </div>""",
             unsafe_allow_html=True,
         )
+        if user:
+            st.button("Log out", key="logout", icon=":material/logout:", on_click=log_out, use_container_width=True)

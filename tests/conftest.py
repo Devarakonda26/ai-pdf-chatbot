@@ -24,6 +24,7 @@ def isolated_app(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CHROMA_DIR", data / "chroma_db")
     monkeypatch.setattr(config, "DB_PATH", data / "app.db")
     monkeypatch.setattr(config, "LOG_DIR", data / "logs")
+    monkeypatch.setenv("REQUIRE_LOGIN", "false")  # most tests run as the single local user
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaFAKEKEYFORTESTS0000000000000000")
 
     client = FakeClient()

@@ -82,10 +82,10 @@ Open http://localhost:8501. The volume keeps documents and chats between restart
 
 **Before you share a public link**
 
-- Everyone who opens the link shares one workspace and **your** API key: visitors can see each other's uploads, and free-tier limits are shared. Treat a public demo as a showcase, not a private tool.
+- Every visitor creates an account and gets a **private workspace**: documents, chats and settings are visible only to their owner. Visitors still share **your** API key, so free-tier limits are shared.
 - Use a dedicated key and set a quota or budget cap in Google AI Studio. Upload only non-sensitive PDFs. Delete test data from *My documents* when you are done.
 - Cloud free tiers reset storage on restart, so uploaded documents may disappear. That is normal for a demo.
-- Add login and per-user storage before giving it to real customers.
+- Accounts are basic (username and password, hashed). Before real customers, add email verification, password reset and a per-user usage limit. You are logged out when you refresh the page.
 
 ## Using the app
 
@@ -114,6 +114,7 @@ The same PDF is never indexed twice (matched by SHA-256 hash). Each document's c
 | `APP_NAME` | DocuMind | Name shown in the sidebar |
 | `DEFAULT_TOP_K` | 5 | Passages sent to Gemini per question |
 | `TAVILY_API_KEY` | – | Optional. Tavily search key (free plan); used first for Web mode, with DuckDuckGo as backup. Recommended when hosted online |
+| `REQUIRE_LOGIN` | true | Accounts with private workspaces. Set `false` for a single-user install on your own computer |
 | `WEB_SEARCH_REGION` | in-en | Country preference for the free search (e.g. `us-en`, `wt-wt`) |
 | `WEB_SEARCH_TIMEOUT` | 10 | Seconds to wait for the free web search |
 | `WEB_FETCH_PAGES` | 3 | How many top web results to open and read (0 = snippets only) |

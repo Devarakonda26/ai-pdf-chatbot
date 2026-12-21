@@ -8,6 +8,7 @@ messages and user settings. It is a single local file: `data/app.db`.
 import json
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -38,22 +39,33 @@ IN_PROGRESS_STATUSES = (
 )
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            TEXT PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS documents (
     id          TEXT PRIMARY KEY,
+    owner_id    TEXT NOT NULL DEFAULT '',
     filename    TEXT NOT NULL,
     stored_name TEXT NOT NULL,
-    file_hash   TEXT NOT NULL UNIQUE,
+    file_hash   TEXT NOT NULL,
     size_bytes  INTEGER NOT NULL DEFAULT 0,
     page_count  INTEGER NOT NULL DEFAULT 0,
     chunk_count INTEGER NOT NULL DEFAULT 0,
     status      TEXT NOT NULL,
     error       TEXT,
     created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    updated_at  TEXT NOT NULL,
+    UNIQUE (owner_id, file_hash)
 );
 
 CREATE TABLE IF NOT EXISTS conversations (
     id           TEXT PRIMARY KEY,
+    owner_id     TEXT NOT NULL DEFAULT '',
     title        TEXT NOT NULL,
     document_ids TEXT NOT NULL DEFAULT '[]',
     created_at   TEXT NOT NULL,
@@ -111,12 +123,100 @@ def _connect():
         conn.close()
 
 
+def _migrate(conn) -> None:
+    """Upgrade a database made before accounts existed (adds `owner_id`)."""
+    doc_cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+    if "owner_id" not in doc_cols:
+        # `file_hash` used to be unique on its own; it must be unique per owner now.
+        conn.executescript(
+            """
+            ALTER TABLE documents RENAME TO documents_old;
+            CREATE TABLE documents (
+                id          TEXT PRIMARY KEY,
+                owner_id    TEXT NOT NULL DEFAULT '',
+                filename    TEXT NOT NULL,
+                stored_name TEXT NOT NULL,
+                file_hash   TEXT NOT NULL,
+                size_bytes  INTEGER NOT NULL DEFAULT 0,
+                page_count  INTEGER NOT NULL DEFAULT 0,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                status      TEXT NOT NULL,
+                error       TEXT,
+                created_at  TEXT NOT NULL,
+                updated_at  TEXT NOT NULL,
+                UNIQUE (owner_id, file_hash)
+            );
+            INSERT INTO documents (id, filename, stored_name, file_hash, size_bytes, page_count,
+                                   chunk_count, status, error, created_at, updated_at)
+                SELECT id, filename, stored_name, file_hash, size_bytes, page_count,
+                       chunk_count, status, error, created_at, updated_at FROM documents_old;
+            DROP TABLE documents_old;
+            """
+        )
+    conv_cols = {row[1] for row in conn.execute("PRAGMA table_info(conversations)")}
+    if "owner_id" not in conv_cols:
+        conn.execute("ALTER TABLE conversations ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id)")
+
+
 def init_db() -> None:
     """Create tables if needed and clean up after an interrupted run."""
     with _connect() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(_SCHEMA)
+        _migrate(conn)
     mark_interrupted_documents_failed()
+
+
+# --- Whose data is this? ------------------------------------------------------------
+# Each browser session signs in as one user. The id is kept per thread (Streamlit runs
+# every session on its own thread), and every query below only sees that user's rows.
+# With no owner set (command-line scripts, tests, REQUIRE_LOGIN=false) nothing is filtered.
+_context = threading.local()
+
+
+def set_owner(owner_id: str | None) -> None:
+    _context.owner = owner_id or None
+
+
+def current_owner() -> str | None:
+    return getattr(_context, "owner", None)
+
+
+# --- Users ------------------------------------------------------------------------------
+def create_user(username: str, password_hash: str, salt: str) -> dict:
+    user_id = uuid.uuid4().hex
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO users (id, username, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)",
+            (user_id, username, password_hash, salt, _now()),
+        )
+    return get_user(user_id)
+
+
+def get_user(user_id: str) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_name(username: str) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    return dict(row) if row else None
+
+
+def count_users() -> int:
+    with _connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def adopt_unowned_data(owner_id: str) -> None:
+    """Documents and chats made before accounts existed go to the first person who signs up."""
+    with _connect() as conn:
+        conn.execute("UPDATE documents SET owner_id = ? WHERE owner_id = ''", (owner_id,))
+        conn.execute("UPDATE conversations SET owner_id = ? WHERE owner_id = ''", (owner_id,))
 
 
 # --- Documents ----------------------------------------------------------------
@@ -126,9 +226,10 @@ def create_document(*, filename: str, stored_name: str, file_hash: str, size_byt
     with _connect() as conn:
         conn.execute(
             """INSERT INTO documents
-               (id, filename, stored_name, file_hash, size_bytes, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (doc_id, filename, stored_name, file_hash, size_bytes, STATUS_UPLOADING, now, now),
+               (id, owner_id, filename, stored_name, file_hash, size_bytes, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (doc_id, current_owner() or "", filename, stored_name, file_hash, size_bytes,
+             STATUS_UPLOADING, now, now),
         )
     return get_document(doc_id)
 
@@ -159,31 +260,51 @@ def update_document(doc_id: str, **fields) -> None:
 
 
 def get_document(doc_id: str) -> dict | None:
+    """The document, or None when it does not exist or belongs to someone else."""
     with _connect() as conn:
         row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    owner = current_owner()
+    if owner and row["owner_id"] != owner:
+        return None
+    return dict(row)
 
 
 def get_document_by_hash(file_hash: str) -> dict | None:
+    """Same file, same owner (two people may upload the same PDF)."""
     with _connect() as conn:
-        row = conn.execute("SELECT * FROM documents WHERE file_hash = ?", (file_hash,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM documents WHERE file_hash = ? AND owner_id = ?",
+            (file_hash, current_owner() or ""),
+        ).fetchone()
     return dict(row) if row else None
 
 
-def list_documents(status: str | None = None) -> list[dict]:
-    query = "SELECT * FROM documents"
-    params: tuple = ()
+def list_documents(status: str | None = None, *, all_owners: bool = False) -> list[dict]:
+    clauses, params = [], []
     if status:
-        query += " WHERE status = ?"
-        params = (status,)
+        clauses.append("status = ?")
+        params.append(status)
+    owner = None if all_owners else current_owner()
+    if owner:
+        clauses.append("owner_id = ?")
+        params.append(owner)
+    query = "SELECT * FROM documents"
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY created_at DESC, rowid DESC"
     with _connect() as conn:
         return [dict(row) for row in conn.execute(query, params).fetchall()]
 
 
 def delete_document_row(doc_id: str) -> None:
+    owner = current_owner()
     with _connect() as conn:
-        conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        if owner:
+            conn.execute("DELETE FROM documents WHERE id = ? AND owner_id = ?", (doc_id, owner))
+        else:
+            conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
 
 
 def mark_interrupted_documents_failed(exclude_ids=()) -> None:
@@ -221,30 +342,43 @@ def create_conversation(title: str, document_ids: list[str]) -> dict:
     now = _now()
     with _connect() as conn:
         conn.execute(
-            """INSERT INTO conversations (id, title, document_ids, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (conv_id, title, json.dumps(list(document_ids)), now, now),
+            """INSERT INTO conversations (id, owner_id, title, document_ids, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (conv_id, current_owner() or "", title, json.dumps(list(document_ids)), now, now),
         )
     return get_conversation(conv_id)
 
 
 def get_conversation(conv_id: str) -> dict | None:
+    """The conversation, or None when it does not exist or belongs to someone else."""
     with _connect() as conn:
         row = conn.execute("SELECT * FROM conversations WHERE id = ?", (conv_id,)).fetchone()
-    return _conversation_from_row(row) if row else None
+    if not row:
+        return None
+    owner = current_owner()
+    if owner and row["owner_id"] != owner:
+        return None
+    return _conversation_from_row(row)
 
 
 def list_conversations(limit: int | None = None) -> list[dict]:
-    query = "SELECT * FROM conversations ORDER BY updated_at DESC, rowid DESC"
-    params: tuple = ()
+    query = "SELECT * FROM conversations"
+    params: list = []
+    owner = current_owner()
+    if owner:
+        query += " WHERE owner_id = ?"
+        params.append(owner)
+    query += " ORDER BY updated_at DESC, rowid DESC"
     if limit:
         query += " LIMIT ?"
-        params = (limit,)
+        params.append(limit)
     with _connect() as conn:
         return [_conversation_from_row(row) for row in conn.execute(query, params).fetchall()]
 
 
 def set_conversation_documents(conv_id: str, document_ids: list[str]) -> None:
+    if not get_conversation(conv_id):  # not yours: leave it alone
+        return
     with _connect() as conn:
         conn.execute(
             "UPDATE conversations SET document_ids = ? WHERE id = ?",
@@ -253,17 +387,25 @@ def set_conversation_documents(conv_id: str, document_ids: list[str]) -> None:
 
 
 def delete_conversation(conv_id: str) -> None:
+    if not get_conversation(conv_id):
+        return
     with _connect() as conn:
         conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
 
 
 def delete_all_conversations() -> None:
+    owner = current_owner()
     with _connect() as conn:
-        conn.execute("DELETE FROM conversations")
+        if owner:
+            conn.execute("DELETE FROM conversations WHERE owner_id = ?", (owner,))
+        else:
+            conn.execute("DELETE FROM conversations")
 
 
 # --- Messages ---------------------------------------------------------------------
 def add_message(conv_id: str, role: str, content: str, sources: list[dict] | None = None) -> None:
+    if not get_conversation(conv_id):
+        return
     now = _now()
     with _connect() as conn:
         conn.execute(
@@ -275,6 +417,8 @@ def add_message(conv_id: str, role: str, content: str, sources: list[dict] | Non
 
 
 def list_messages(conv_id: str) -> list[dict]:
+    if not get_conversation(conv_id):
+        return []
     with _connect() as conn:
         rows = conn.execute(
             "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (conv_id,)
@@ -288,18 +432,26 @@ def list_messages(conv_id: str) -> list[dict]:
 
 
 def clear_messages(conv_id: str) -> None:
+    if not get_conversation(conv_id):
+        return
     with _connect() as conn:
         conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conv_id,))
 
 
 # --- Settings ------------------------------------------------------------------------
+def _setting_key(key: str) -> str:
+    owner = current_owner()
+    return f"user:{owner}:{key}" if owner else key
+
+
 def get_setting(key: str, default: str = "") -> str:
     with _connect() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (_setting_key(key),)).fetchone()
     return row["value"] if row else default
 
 
 def set_setting(key: str, value: str) -> None:
+    key = _setting_key(key)
     with _connect() as conn:
         conn.execute(
             """INSERT INTO settings (key, value) VALUES (?, ?)
