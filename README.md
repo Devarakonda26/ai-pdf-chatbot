@@ -11,10 +11,10 @@ Built with Streamlit, Google Gemini, ChromaDB, PyMuPDF and SQLite.
 | Home | My documents |
 |---|---|
 | ![Home](docs/screenshots/dashboard.png) | ![Documents](docs/screenshots/documents.png) |
-| **Upload (background processing)** | **Settings** |
+| **Upload** | **Settings** |
 | ![Upload](docs/screenshots/upload.png) | ![Settings](docs/screenshots/settings.png) |
-| ![chat](docs/screenshots/chat.png) |
 
+![Chat](docs/screenshots/chat.png)
 > Screenshots use a sample PDF and an offline test model. Add your own chat screenshot as `docs/screenshots/chat.png` to show real answers.
 
 ## Highlights
