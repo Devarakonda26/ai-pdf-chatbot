@@ -73,6 +73,7 @@ Open http://localhost:8501. The volume keeps documents and chats between restart
 2. At share.streamlit.io choose the repo and `app.py`, then open **Advanced settings → Secrets** and add:
    ```toml
    GEMINI_API_KEY = "your-key"
+   TAVILY_API_KEY = "your-tavily-key"   # optional, makes Web mode reliable on a hosted server
    ```
 3. Deploy. The app reads the key from Secrets; it is never in the code.
 
@@ -109,6 +110,8 @@ The same PDF is never indexed twice (matched by SHA-256 hash). Each document's c
 | `MAX_PAGES` | 500 | Reject PDFs longer than this |
 | `APP_NAME` | DocuMind | Name shown in the sidebar |
 | `DEFAULT_TOP_K` | 5 | Passages sent to Gemini per question |
+| `TAVILY_API_KEY` | – | Optional. Tavily search key (free plan); used first for Web mode, with DuckDuckGo as backup. Recommended when hosted online |
+| `WEB_SEARCH_REGION` | in-en | Country preference for the free search (e.g. `us-en`, `wt-wt`) |
 | `WEB_SEARCH_TIMEOUT` | 10 | Seconds to wait for the free web search |
 | `WEB_FETCH_PAGES` | 3 | How many top web results to open and read (0 = snippets only) |
 | `WEB_PAGE_CHARS` | 6000 | Text kept per web page |

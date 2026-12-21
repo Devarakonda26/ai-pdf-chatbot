@@ -160,3 +160,28 @@ def test_duckduckgo_html_page_is_parsed(monkeypatch):
     assert websearch._duckduckgo_html("india", 5) == [
         {"title": "India facts", "href": "https://example.org/india", "body": "India is a country in Asia"}
     ]
+
+
+def test_tavily_is_used_first_when_a_key_is_set(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import websearch
+
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    seen = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        seen.update(url=url, auth=headers["Authorization"], query=json["query"])
+        payload = {"results": [{"title": "Bangalore weather", "url": "https://example.org/w", "content": "Bangalore is 24 C"}]}
+        return SimpleNamespace(json=lambda: payload, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(websearch.httpx, "post", fake_post)
+    results = websearch.search_web("weather in bangalore")
+    assert results[0]["url"] == "https://example.org/w"
+    assert seen["auth"] == "Bearer tvly-test" and "api.tavily.com" in seen["url"]
+
+
+def test_tavily_is_skipped_without_a_key(monkeypatch):
+    from utils import websearch
+
+    assert websearch.config.get_tavily_key() is None

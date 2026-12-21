@@ -103,3 +103,8 @@ def no_real_duckduckgo_page(monkeypatch):
         raise RuntimeError("network disabled in tests")
 
     monkeypatch.setattr(websearch, "_duckduckgo_html", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_tavily_key(monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)

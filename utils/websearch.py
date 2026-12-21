@@ -18,7 +18,7 @@ from .logger import get_logger
 log = get_logger("websearch")
 
 MAX_RESULTS = 5
-_BACKENDS = ("duckduckgo", "duckduckgo-html", "duckduckgo-worldwide", "bing", "brave", "yahoo", "auto")  # "auto" mixes many engines and can return off-topic pages, so it is the last resort
+_BACKENDS = ("tavily", "duckduckgo", "duckduckgo-html", "duckduckgo-worldwide", "bing", "brave", "yahoo", "auto")  # "auto" mixes many engines and can return off-topic pages, so it is the last resort
 _SNIPPET_CHARS = 400
 
 
@@ -40,6 +40,24 @@ def _clean_results(raw) -> list[dict]:
         snippet = " ".join(str(item.get("body") or item.get("snippet") or "").split())[:_SNIPPET_CHARS]
         results.append({"title": item.get("title") or url, "url": url, "snippet": snippet})
     return results
+
+
+def _tavily(query: str, max_results: int) -> list[dict]:
+    """Tavily search API (free plan; works from cloud servers where scraping gets blocked)."""
+    key = config.get_tavily_key()
+    if not key:
+        return []
+    response = httpx.post(
+        "https://api.tavily.com/search",
+        json={"query": query, "max_results": max_results, "search_depth": "basic"},
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=config.WEB_SEARCH_TIMEOUT + 10,
+    )
+    response.raise_for_status()
+    return [
+        {"title": item.get("title", ""), "href": item.get("url", ""), "body": item.get("content", "")}
+        for item in response.json().get("results", [])
+    ]
 
 
 def _kl(region: str) -> str:
@@ -110,7 +128,11 @@ def search_web(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
     results, last_error = [], None
     for backend in _BACKENDS:  # one engine being blocked, empty or returning junk should not end the search
         try:
-            if backend == "duckduckgo-html":
+            if backend == "tavily":
+                if not config.get_tavily_key():
+                    continue  # optional: only used when a key is set
+                raw = _tavily(query, max_results)
+            elif backend == "duckduckgo-html":
                 raw = _duckduckgo_html(query, max_results)
             else:  # "duckduckgo-worldwide" = the same engine without a country preference
                 raw = DDGS(timeout=config.WEB_SEARCH_TIMEOUT).text(

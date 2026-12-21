@@ -91,3 +91,16 @@ OCR_MAX_PAGES = int(os.getenv("OCR_MAX_PAGES", "30"))   # scanned pages read per
 OCR_DPI = int(os.getenv("OCR_DPI", "150"))
 
 WEB_SEARCH_REGION = os.getenv("WEB_SEARCH_REGION", "in-en")  # e.g. us-en, uk-en, wt-wt (no region); hosted servers are often in the US
+
+
+def get_tavily_key() -> str | None:
+    """Optional key for the Tavily search service (env / .env, or Streamlit Secrets when hosted). Never log it."""
+    key = os.getenv("TAVILY_API_KEY", "").strip()
+    if not key:
+        try:
+            import streamlit as st
+
+            key = str(st.secrets.get("TAVILY_API_KEY", "")).strip()
+        except Exception:  # noqa: BLE001 - no secrets file / not running inside Streamlit
+            key = ""
+    return key or None
