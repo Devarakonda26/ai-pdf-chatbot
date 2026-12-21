@@ -18,6 +18,7 @@ from .chatbot import (
 )
 from .embeddings import embed_query
 from .errors import AIServiceError
+from .smalltalk import reply_for
 from .logger import get_logger
 from .websearch import add_page_text, search_web
 
@@ -111,6 +112,13 @@ def stream_answer(question: str, document_ids, history=None, top_k=None, mode: s
     question = question.strip()
     mode = mode if mode in MODES else "docs"
     document_ids = list(document_ids or [])
+
+    friendly = reply_for(question, mode, bool(document_ids))
+    if friendly:  # a greeting or thanks: answer it directly, no search and no sources
+        log.info("Small talk answered directly")
+        yield {"type": "text", "text": friendly}
+        yield {"type": "done", "answer": friendly, "sources": []}
+        return
 
     passages = []
     if mode != "web" and document_ids:
