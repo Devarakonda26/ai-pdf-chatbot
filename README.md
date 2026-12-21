@@ -1,5 +1,7 @@
 # DocuMind – AI PDF Chatbot
 
+**Live demo:** https://ai-pdf-chatbot-82nhqegz3mvlghnqxqpfuz.streamlit.app
+
 ![tests](https://img.shields.io/badge/tests-102%20passing-brightgreen) ![python](https://img.shields.io/badge/python-3.12-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Upload PDFs, then ask questions and get answers with the source file and page shown for every answer. Choose per chat whether answers come from **your documents**, **the web**, or **both**.
