@@ -61,6 +61,14 @@ class FakeModels:
             self.audio_calls = getattr(self, "audio_calls", 0) + 1
             return SimpleNamespace(text=getattr(self, "transcript", "what is the hotel limit"))
         self.prompts.append(contents)
+        if "Rewrite the user's latest message:" in contents:
+            self.rewrite_calls = getattr(self, "rewrite_calls", 0) + 1
+            if getattr(self, "fail_rewrite", None):
+                raise self.fail_rewrite
+            return SimpleNamespace(text=getattr(self, "rewrite_text", "rewritten standalone question"))
+        if "Answer from the conversation only:" in contents:
+            self.chat_calls = getattr(self, "chat_calls", 0) + 1
+            return SimpleNamespace(text="From our conversation: here is that again, simpler.")
         if "Web search results:" in contents:  # answer built from results fetched by us
             self.results_calls = getattr(self, "results_calls", 0) + 1
             return SimpleNamespace(text="From the web: [W1] says it is sunny.")

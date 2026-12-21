@@ -203,6 +203,45 @@ def _history_block(history) -> str:
     return f"\nEarlier conversation (only to understand follow-up questions):\n{text}\n" if text else ""
 
 
+def build_chat_prompt(question, history) -> str:
+    """Questions about the conversation itself ("summarise our chat", "explain that again")."""
+    return f"""You are DocuMind, a friendly assistant. Answer the user's latest message using ONLY the
+conversation below. Do not search for anything and do not add facts that are not in it.
+
+Rules:
+- Do what they ask: summarise, repeat, simplify, shorten, expand, translate or clarify what was said.
+- If the conversation does not contain what they refer to, say so kindly and ask what they mean.
+- Write in clear Markdown with short paragraphs or bullet points.
+
+Conversation so far:
+{_format_history(history)}
+
+Latest message:
+{question}
+
+Answer from the conversation only:"""
+
+
+def build_rewrite_prompt(question, history) -> str:
+    return f"""Rewrite the user's latest message as one complete, standalone question or search query.
+Use the conversation to replace words like "it", "that", "he", "there" or "and tomorrow?" with what they
+refer to. Keep the original language and meaning. Do not answer it. Reply with the rewritten text only.
+
+Conversation so far:
+{_format_history(history)}
+
+Latest message:
+{question}
+
+Rewrite the user's latest message:"""
+
+
+def rewrite_question(question, history) -> str:
+    """Ask the model for a standalone version of a follow-up question (one quick try, no retries)."""
+    text = "".join(stream_generate(build_rewrite_prompt(question, history), attempts=1)).strip()
+    return text.strip('"').strip()
+
+
 def build_prompt(question, passages, history=None) -> str:
     """Documents-only mode: answer ONLY from the excerpts."""
     context = passages if isinstance(passages, str) else _format_context(passages)
@@ -323,7 +362,7 @@ def _chunk_text(chunk) -> str:
         return ""
 
 
-def stream_generate(prompt: str, *, use_search: bool = False, web_sources: list | None = None):
+def stream_generate(prompt: str, *, use_search: bool = False, web_sources: list | None = None, attempts: int | None = None):
     """Yield the answer text piece by piece.
 
     Rate limits and network problems are retried and translated into friendly errors
@@ -340,7 +379,7 @@ def stream_generate(prompt: str, *, use_search: bool = False, web_sources: list 
         iterator = iter(client.models.generate_content_stream(model=config.GENERATION_MODEL, contents=prompt, config=cfg))
         return next(iterator, None), iterator  # pulling the first piece surfaces most API errors
 
-    first, iterator = call_with_retry(open_stream, attempts=1 if use_search else 3)  # search failures go straight to the free search
+    first, iterator = call_with_retry(open_stream, attempts=attempts or (1 if use_search else 3))  # search failures go straight to the free search
 
     def pieces():
         if first is not None:

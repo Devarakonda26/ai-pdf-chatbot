@@ -5,14 +5,17 @@
 - "both": the documents first, plus the web for anything they don't cover.
 """
 
+import re
 import time
 
 from . import config
 from .chatbot import (
     NOT_FOUND_MESSAGE,
+    build_chat_prompt,
     build_prompt,
     build_results_prompt,
     build_web_prompt,
+    rewrite_question,
     search_chunks,
     stream_generate,
 )
@@ -49,6 +52,58 @@ def _search_query(question: str, history) -> str:
     return question
 
 
+_ABOUT_THE_CHAT = re.compile(
+    r"\b(summari[sz]e|recap|sum up)\b.*\b(chat|conversation|discussion|so far|above|everything)\b"
+    r"|\bwhat (did|have) (i|we) (ask|asked|say|said|talk|talked|discuss|discussed|cover|covered)\b"
+    r"|\bwhat (was|were) (my|your) (last|previous|first|earlier) (question|message|answer|reply)\b"
+    r"|\b(repeat|say|tell me|explain|show) (that|it|this|your (last )?(answer|reply))( again| once more)\b"
+    r"|\b(repeat|reword|rephrase|simplify|shorten|expand|elaborate on|clarify|translate) (that|it|this|your (last )?(answer|reply))\b"
+    r"|\b(make|keep) (that|it|this|your answer) (shorter|longer|simpler|clearer|briefer|more detailed)\b"
+    r"|\bexplain (that|it|this) (more )?(simply|simpler|briefly|better|in (simple|short|detail))\b"
+    r"|\bwhat do you mean\b|\bwhat did you mean\b|\bwhy did you say\b|\b(tell me|say) more( about (that|it|this))?$"
+    r"|^(go on|continue|carry on|keep going|elaborate|more)$",
+    re.IGNORECASE,
+)
+
+
+def _about_the_conversation(question: str, history) -> bool:
+    """True for messages that are about the chat itself ("explain that again"): answered from the
+    conversation, with no document search and no web search."""
+    if not history:
+        return False
+    text = " ".join(question.lower().replace("’", "'").strip(" ?!.").split())
+    return len(text.split()) <= 14 and bool(_ABOUT_THE_CHAT.search(text))
+
+
+def _needs_context(question: str, history) -> bool:
+    words = [w.strip("?.,!").lower() for w in question.split()]
+    return bool(history) and bool(words) and (len(words) <= 7 or any(w in _FOLLOW_UP_WORDS for w in words))
+
+
+def _resolve_query(question: str, history) -> str:
+    """The question to search with. Follow-ups ("and tomorrow?", "what about his food?") are
+    rewritten by the model into a complete question using the conversation; if that is not
+    possible the simple rule in `_search_query` is used instead."""
+    fallback = _search_query(question, history)
+    if not _needs_context(question, history):
+        return question
+    try:
+        rewritten = rewrite_question(question, history)
+    except AIServiceError as error:
+        log.info("Could not rewrite the follow-up question (%s); using the simple rule", error.detail or error)
+        return fallback
+    if not rewritten or "\n" in rewritten or len(rewritten) > 300:
+        return fallback
+    log.info("Follow-up question rewritten (%d -> %d characters)", len(question), len(rewritten))
+    return rewritten
+
+
+def _with_meaning(question: str, search_text: str) -> str:
+    if search_text and search_text != question:
+        return f"{question}\n(In full: {search_text})"
+    return question
+
+
 def _build_sources(passages) -> list[dict]:
     """One entry per (document, page) with a short preview, best match first."""
     sources, seen = [], set()
@@ -80,10 +135,10 @@ def _pause_gemini_search() -> None:
     _search_paused_until = time.monotonic() + config.GEMINI_SEARCH_PAUSE_MINUTES * 60
 
 
-def _free_web_results(question, history) -> list[dict] | None:
-    """Free search (DuckDuckGo) plus the text of the top pages. None if it could not be done."""
+def _free_web_results(search_text: str) -> list[dict] | None:
+    """Free search (Tavily / DuckDuckGo) plus the text of the top pages. None if it could not be done."""
     try:
-        results = search_web(_search_query(question, history))
+        results = search_web(search_text)
     except AIServiceError as error:
         log.warning("Free web search unavailable: %s", error.detail or error)
         return None
@@ -120,15 +175,6 @@ def stream_answer(question: str, document_ids, history=None, top_k=None, mode: s
         yield {"type": "done", "answer": friendly, "sources": []}
         return
 
-    passages = []
-    if mode != "web" and document_ids:
-        search_text = _search_query(question, history)
-        query_embedding = embed_query(search_text)
-        passages = search_chunks(
-            query_embedding, document_ids, top_k or config.DEFAULT_TOP_K, query_text=search_text
-        )
-    log.info("Mode %s: retrieved %s passages from %s document(s)", mode, len(passages), len(document_ids))
-
     parts: list[str] = []
 
     def emit(piece: str):
@@ -137,6 +183,23 @@ def stream_answer(question: str, document_ids, history=None, top_k=None, mode: s
 
     def done(sources):
         return {"type": "done", "answer": "".join(parts).strip(), "sources": sources}
+
+    if _about_the_conversation(question, history):  # "explain that again": answer from the chat itself
+        log.info("Answered from the conversation")
+        for piece in stream_generate(build_chat_prompt(question, history)):
+            yield emit(piece)
+        yield done([])
+        return
+
+    search_text = _resolve_query(question, history)  # a follow-up becomes a complete question
+
+    passages = []
+    if mode != "web" and document_ids:
+        query_embedding = embed_query(search_text)
+        passages = search_chunks(
+            query_embedding, document_ids, top_k or config.DEFAULT_TOP_K, query_text=search_text
+        )
+    log.info("Mode %s: retrieved %s passages from %s document(s)", mode, len(passages), len(document_ids))
 
     # ---- documents only ------------------------------------------------------
     if mode == "docs":
@@ -160,7 +223,7 @@ def stream_answer(question: str, document_ids, history=None, top_k=None, mode: s
     try:
         if time.monotonic() < _search_paused_until:  # it failed recently (often a free-tier limit): go straight to the free search
             raise AIServiceError("Gemini web search is paused after a recent failure.")
-        pieces = stream_generate(build_web_prompt(question, doc_context, history), use_search=True, web_sources=web_sources)
+        pieces = stream_generate(build_web_prompt(_with_meaning(question, search_text), doc_context, history), use_search=True, web_sources=web_sources)
         for piece in _collect(pieces, started):
             yield emit(piece)
         log.info("Gemini web search used: %s page(s) cited", len(web_sources))
@@ -173,9 +236,9 @@ def stream_answer(question: str, document_ids, history=None, top_k=None, mode: s
         _pause_gemini_search()
         failure = error
 
-    results = _free_web_results(question, history)
+    results = _free_web_results(search_text)
     if results:
-        for piece in stream_generate(build_results_prompt(question, doc_context, results, history)):
+        for piece in stream_generate(build_results_prompt(_with_meaning(question, search_text), doc_context, results, history)):
             yield emit(piece)
         web = [{"type": "web", "title": r["title"], "url": r["url"]} for r in results]
         yield done(doc_sources + web)
